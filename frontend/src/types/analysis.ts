@@ -39,6 +39,7 @@ export interface StateSummary {
 
 export interface AnalyzeResponse {
   ticker: string;
+  quote_currency?: string;
   period: PeriodType;
   interval: IntervalType;
   feature_set: FeatureSetType;
@@ -46,6 +47,11 @@ export interface AnalyzeResponse {
   latest_price?: number | null;
   ma_24h?: number | null;
   deviation_24h_pct?: number | null;
+  usdjpy_rate?: number | null;
+  latest_price_jpy?: number | null;
+  ma_24h_jpy?: number | null;
+  latest_bar_unconfirmed?: boolean;
+  dominant_state_ratio_pct?: number | null;
   candles: CandlePoint[];
   segments: SegmentInfo[];
   current_state: number;
@@ -61,11 +67,16 @@ export interface BatchAnalyzeRequest {
 
 export interface BatchTickerResult {
   ticker: string;
+  quote_currency?: string | null;
   status: "ok" | "error";
   error?: string | null;
   latest_price?: number | null;
   ma_24h?: number | null;
   deviation_24h_pct?: number | null;
+  latest_price_jpy?: number | null;
+  ma_24h_jpy?: number | null;
+  latest_bar_unconfirmed?: boolean | null;
+  dominant_state_ratio_pct?: number | null;
   total_bars?: number | null;
   total_states?: number | null;
   current_state?: number | null;
@@ -83,5 +94,6 @@ export interface BatchAnalyzeResponse {
   period: PeriodType;
   interval: IntervalType;
   feature_set: FeatureSetType;
+  usdjpy_rate?: number | null;
   results: BatchTickerResult[];
 }

@@ -9,7 +9,8 @@ import type {
 } from "@/types/analysis";
 import {
   describeStateRegime,
-  formatCryptoPrice,
+  formatCurrencyPrice,
+  formatJpyApprox,
   formatTimeValue,
   getRegimeColor,
   getStateDisplayName,
@@ -17,6 +18,7 @@ import {
 
 interface CurrentRegimeCardProps {
   ticker: string;
+  quoteCurrency?: string;
   interval: IntervalType;
   currentState: number;
   currentSegment?: SegmentInfo;
@@ -27,10 +29,15 @@ interface CurrentRegimeCardProps {
   latestPrice?: number | null;
   ma24h?: number | null;
   deviation24hPct?: number | null;
+  usdjpyRate?: number | null;
+  latestPriceJpy?: number | null;
+  ma24hJpy?: number | null;
+  latestBarUnconfirmed?: boolean;
 }
 
 export function CurrentRegimeCard({
   ticker,
+  quoteCurrency = "USD",
   interval,
   currentState,
   currentSegment,
@@ -41,6 +48,10 @@ export function CurrentRegimeCard({
   latestPrice,
   ma24h,
   deviation24hPct,
+  usdjpyRate,
+  latestPriceJpy,
+  ma24hJpy,
+  latestBarUnconfirmed = false,
 }: CurrentRegimeCardProps) {
   const color = getRegimeColor(currentState);
   const displayName = getStateDisplayName(currentState, labels);
@@ -57,6 +68,14 @@ export function CurrentRegimeCard({
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
               検出状態数: {totalStates}
             </span>
+            {latestBarUnconfirmed && (
+              <span
+                title="24時間市場のため、最新の足は確定前（形成中）です。確定時に数値や状態が変わる場合があります。"
+                className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold normal-case tracking-normal text-amber-300"
+              >
+                最新バー未確定（形成中）
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -103,15 +122,25 @@ export function CurrentRegimeCard({
               <span className="text-slate-400">
                 現在価格:{" "}
                 <strong className="font-mono text-slate-100">
-                  {formatCryptoPrice(latestPrice)}
+                  {formatCurrencyPrice(latestPrice, quoteCurrency)}
                 </strong>
+                {quoteCurrency === "USD" && latestPriceJpy != null && (
+                  <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                    ({formatJpyApprox(latestPriceJpy)})
+                  </span>
+                )}
               </span>
               {ma24h != null && (
                 <span className="text-slate-400">
                   24h平均:{" "}
                   <strong className="font-mono text-slate-200">
-                    {formatCryptoPrice(ma24h)}
+                    {formatCurrencyPrice(ma24h, quoteCurrency)}
                   </strong>
+                  {quoteCurrency === "USD" && ma24hJpy != null && (
+                    <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                      ({formatJpyApprox(ma24hJpy)})
+                    </span>
+                  )}
                 </span>
               )}
               {deviation24hPct != null && (
@@ -127,6 +156,11 @@ export function CurrentRegimeCard({
                     {deviation24hPct >= 0 ? "+" : ""}
                     {deviation24hPct.toFixed(2)}%
                   </strong>
+                </span>
+              )}
+              {quoteCurrency === "USD" && usdjpyRate != null && (
+                <span className="font-mono text-[11px] text-slate-500">
+                  USD/JPY参考: ¥{usdjpyRate.toFixed(2)}
                 </span>
               )}
             </div>

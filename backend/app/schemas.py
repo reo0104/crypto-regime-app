@@ -61,6 +61,7 @@ class StateSummary(BaseModel):
 
 class AnalyzeResponse(BaseModel):
     ticker: str
+    quote_currency: str = "USD"
     period: PeriodType
     interval: IntervalType
     feature_set: FeatureSetType
@@ -68,6 +69,11 @@ class AnalyzeResponse(BaseModel):
     latest_price: Optional[float] = None
     ma_24h: Optional[float] = None
     deviation_24h_pct: Optional[float] = None
+    usdjpy_rate: Optional[float] = None
+    latest_price_jpy: Optional[float] = None
+    ma_24h_jpy: Optional[float] = None
+    latest_bar_unconfirmed: bool = False
+    dominant_state_ratio_pct: Optional[float] = None
     candles: List[CandlePoint]
     segments: List[SegmentInfo]
     current_state: int
@@ -99,11 +105,16 @@ class BatchAnalyzeRequest(BaseModel):
 
 class BatchTickerResult(BaseModel):
     ticker: str
+    quote_currency: Optional[str] = None
     status: Literal["ok", "error"]
     error: Optional[str] = None
     latest_price: Optional[float] = None
     ma_24h: Optional[float] = None
     deviation_24h_pct: Optional[float] = None
+    latest_price_jpy: Optional[float] = None
+    ma_24h_jpy: Optional[float] = None
+    latest_bar_unconfirmed: Optional[bool] = None
+    dominant_state_ratio_pct: Optional[float] = None
     total_bars: Optional[int] = None
     total_states: Optional[int] = None
     current_state: Optional[int] = None
@@ -121,4 +132,5 @@ class BatchAnalyzeResponse(BaseModel):
     period: PeriodType
     interval: IntervalType
     feature_set: FeatureSetType
+    usdjpy_rate: Optional[float] = None
     results: List[BatchTickerResult]

@@ -29,12 +29,17 @@ def test_analyze_btc_bare_symbol_daily_3y_with_24h_stats(client: TestClient):
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["ticker"] == "BTC-USD"
+    assert data["quote_currency"] == "USD"
     assert len(data["candles"]) >= 300
     assert len(data["segments"]) >= 2
     assert len(data["summaries"]) >= 2
     assert data["latest_price"] is not None and data["latest_price"] > 0
     assert data["ma_24h"] is not None and data["ma_24h"] > 0
     assert data["deviation_24h_pct"] is not None
+    assert data["usdjpy_rate"] is not None and data["usdjpy_rate"] > 50
+    assert data["latest_price_jpy"] is not None and data["latest_price_jpy"] > 0
+    assert isinstance(data["latest_bar_unconfirmed"], bool)
+    assert data["dominant_state_ratio_pct"] is not None
     assert sum(seg["bars"] for seg in data["segments"]) == len(data["candles"])
 
 
@@ -126,7 +131,9 @@ def test_analyze_batch_with_sui_and_partial_failure(client: TestClient):
         },
     )
     assert res.status_code == 200, res.text
-    results = res.json()["results"]
+    payload = res.json()
+    assert payload["usdjpy_rate"] is not None
+    results = payload["results"]
     assert [r["ticker"] for r in results] == [
         "BTC-USD",
         "ETH-USD",
@@ -138,8 +145,13 @@ def test_analyze_batch_with_sui_and_partial_failure(client: TestClient):
     ]
     for ok_item in results[:6]:
         assert ok_item["status"] == "ok"
+        assert ok_item["quote_currency"] == "USD"
         assert ok_item["latest_price"] is not None
+        assert ok_item["latest_price_jpy"] is not None
         assert ok_item["ma_24h"] is not None
+        assert ok_item["dominant_state_ratio_pct"] is not None
+        if ok_item["dominant_state_ratio_pct"] >= 75.0:
+            assert any("信頼度" in w for w in ok_item["warnings"])
     assert results[6]["status"] == "error"
 
 
