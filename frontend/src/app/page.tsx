@@ -45,6 +45,9 @@ function resolveTimeframeIdFromParams(
 ): string {
   const period = periodParam?.toLowerCase() ?? "";
   const interval = intervalParam?.toLowerCase() ?? "";
+  if (interval === "4h") {
+    return period === "1y" ? "4h-1y" : "4h-6mo";
+  }
   if (period === "1mo") return "1h-1mo";
   if (interval === "1h" || period === "6mo") return "1h-6mo";
   if (period === "5y") return "1d-5y";
@@ -67,13 +70,16 @@ function CryptoDashboardContent() {
   const [customLabels, setCustomLabels] = useState<Record<number, string>>({});
   const [mergeMap, setMergeMap] = useState<Record<number, number>>({});
 
-  const [batchInput, setBatchInput] = useState<string>("BTC, ETH, SOL");
+  const [batchInput, setBatchInput] = useState<string>(
+    "BTC, ETH, SOL, XRP, ADA, SUI, XLM"
+  );
   const [batchData, setBatchData] = useState<BatchAnalyzeResponse | null>(null);
   const [batchLoading, setBatchLoading] = useState<boolean>(false);
   const [batchError, setBatchError] = useState<string | null>(null);
 
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
+  const initializedRef = useRef<boolean>(false);
 
   const singleAbortRef = useRef<AbortController | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
@@ -221,7 +227,8 @@ function CryptoDashboardContent() {
     setFeatureSet(initFeature);
 
     if (modeParam === "batch" || Boolean(symbolsParam)) {
-      const initSymbols = symbolsParam?.trim() || "BTC, ETH, SOL";
+      const initSymbols =
+        symbolsParam?.trim() || "BTC, ETH, SOL, XRP, ADA, SUI, XLM";
       setMode("batch");
       setBatchInput(initSymbols);
       void runBatchAnalysis({
@@ -241,6 +248,7 @@ function CryptoDashboardContent() {
         featureSet: initFeature,
       });
     }
+    initializedRef.current = true;
 
     return () => {
       singleAbortRef.current?.abort();
@@ -248,6 +256,35 @@ function CryptoDashboardContent() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 操作内容に合わせてアドレスバーのURLを自動同期
+  useEffect(() => {
+    if (!initializedRef.current || typeof window === "undefined") return;
+    const tf =
+      TIMEFRAME_PRESETS.find((t) => t.id === timeframeId) ??
+      TIMEFRAME_PRESETS[0];
+    const params = new URLSearchParams();
+    if (mode === "batch") {
+      params.set("mode", "batch");
+      const parsed = parseCryptoList(batchInput);
+      if (parsed.length > 0 && parsed.length <= 10) {
+        params.set(
+          "symbols",
+          parsed.map((t) => t.replace(/-USD$/i, "")).join(",")
+        );
+      }
+    } else {
+      const norm = normalizeCryptoSymbol(ticker);
+      if (norm) {
+        params.set("ticker", norm.replace(/-USD$/i, ""));
+      }
+    }
+    params.set("period", tf.period);
+    params.set("interval", tf.interval);
+    params.set("features", featureSet);
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [mode, ticker, batchInput, timeframeId, featureSet]);
 
   const displayData = useMemo(() => {
     if (!rawData) return null;
@@ -417,6 +454,9 @@ function CryptoDashboardContent() {
                 allSummaries={displayData.summaries}
                 labels={customLabels}
                 totalStates={displayData.summaries.length}
+                latestPrice={displayData.latest_price}
+                ma24h={displayData.ma_24h}
+                deviation24hPct={displayData.deviation_24h_pct}
               />
 
               <RegimeChart

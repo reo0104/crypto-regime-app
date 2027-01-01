@@ -308,32 +308,32 @@ export function RegimeChart({
     volumeSeries.setData(volumeData);
     primitive.updateData(segments, candles);
 
+    const isIntraday = interval === "1h" || interval === "4h";
     chart.applyOptions({
       localization: {
         timeFormatter: (time: Time) => {
-          if (interval === "1h" && typeof time === "number") {
-            return formatTimeValue(time, "1h");
+          if (isIntraday && typeof time === "number") {
+            return formatTimeValue(time, interval);
           }
           return String(time);
         },
       },
       timeScale: {
-        timeVisible: interval === "1h",
+        timeVisible: isIntraday,
         secondsVisible: false,
-        tickMarkFormatter:
-          interval === "1h"
-            ? (time: Time) => {
-                if (typeof time === "number") {
-                  const jst = new Date((time + 9 * 3600) * 1000);
-                  const mm = String(jst.getUTCMonth() + 1).padStart(2, "0");
-                  const dd = String(jst.getUTCDate()).padStart(2, "0");
-                  const hh = String(jst.getUTCHours()).padStart(2, "0");
-                  const min = String(jst.getUTCMinutes()).padStart(2, "0");
-                  return `${mm}/${dd} ${hh}:${min}`;
-                }
-                return String(time);
+        tickMarkFormatter: isIntraday
+          ? (time: Time) => {
+              if (typeof time === "number") {
+                const jst = new Date((time + 9 * 3600) * 1000);
+                const mm = String(jst.getUTCMonth() + 1).padStart(2, "0");
+                const dd = String(jst.getUTCDate()).padStart(2, "0");
+                const hh = String(jst.getUTCHours()).padStart(2, "0");
+                const min = String(jst.getUTCMinutes()).padStart(2, "0");
+                return `${mm}/${dd} ${hh}:${min}`;
               }
-            : undefined,
+              return String(time);
+            }
+          : undefined,
       },
     });
     chart.timeScale().fitContent();

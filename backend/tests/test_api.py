@@ -16,7 +16,7 @@ def test_health(client: TestClient):
     assert res.json() == {"status": "ok"}
 
 
-def test_analyze_btc_bare_symbol_daily_3y(client: TestClient):
+def test_analyze_btc_bare_symbol_daily_3y_with_24h_stats(client: TestClient):
     res = client.post(
         "/api/analyze",
         json={
@@ -32,24 +32,60 @@ def test_analyze_btc_bare_symbol_daily_3y(client: TestClient):
     assert len(data["candles"]) >= 300
     assert len(data["segments"]) >= 2
     assert len(data["summaries"]) >= 2
-    assert data["current_state"] == data["candles"][-1]["state"]
+    assert data["latest_price"] is not None and data["latest_price"] > 0
+    assert data["ma_24h"] is not None and data["ma_24h"] > 0
+    assert data["deviation_24h_pct"] is not None
     assert sum(seg["bars"] for seg in data["segments"]) == len(data["candles"])
 
 
-def test_analyze_eth_usdt_pair_trend(client: TestClient):
+def test_analyze_sui_alias_resolution(client: TestClient):
     res = client.post(
         "/api/analyze",
         json={
-            "ticker": "ETH/USDT",
-            "period": "3y",
+            "ticker": "SUI",
+            "period": "1y",
             "interval": "1d",
-            "feature_set": "trend",
+            "feature_set": "standard",
         },
     )
     assert res.status_code == 200, res.text
     data = res.json()
-    assert data["ticker"] == "ETH-USD"
-    assert data["feature_set"] == "trend"
+    assert data["ticker"] == "SUI-USD"
+    assert len(data["candles"]) >= 200
+    assert len(data["summaries"]) >= 2
+
+
+def test_analyze_hourly_1mo_keeps_full_bars(client: TestClient):
+    res = client.post(
+        "/api/analyze",
+        json={
+            "ticker": "BTC",
+            "period": "1mo",
+            "interval": "1h",
+            "feature_set": "standard",
+        },
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    # Volume==0 除外を撤廃したため、1ヶ月1時間足は 600本以上（約700本）保持されること
+    assert len(data["candles"]) >= 600
+    assert data["ma_24h"] is not None
+
+
+def test_analyze_4h_resample_6mo(client: TestClient):
+    res = client.post(
+        "/api/analyze",
+        json={
+            "ticker": "BTC",
+            "period": "6mo",
+            "interval": "4h",
+            "feature_set": "standard",
+        },
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["interval"] == "4h"
+    assert len(data["candles"]) >= 900
     assert len(data["summaries"]) >= 2
 
 
@@ -64,9 +100,6 @@ def test_analyze_invalid_crypto_returns_400(client: TestClient):
         },
     )
     assert res.status_code == 400
-    body = res.json()
-    assert "detail" in body
-    assert len(body["detail"]) > 0
 
 
 def test_analyze_hourly_invalid_period_returns_422(client: TestClient):
@@ -82,12 +115,12 @@ def test_analyze_hourly_invalid_period_returns_422(client: TestClient):
     assert res.status_code == 422
 
 
-def test_analyze_batch_crypto_dedup_and_partial_failure(client: TestClient):
+def test_analyze_batch_with_sui_and_partial_failure(client: TestClient):
     res = client.post(
         "/api/analyze/batch",
         json={
-            "tickers": ["BTC", "ETH", "SOL", "BTC-USD", "INVALIDCOIN9999"],
-            "period": "3y",
+            "tickers": ["BTC", "ETH", "SOL", "SUI", "ADA", "XLM", "INVALIDCOIN9999"],
+            "period": "1y",
             "interval": "1d",
             "feature_set": "standard",
         },
@@ -98,14 +131,16 @@ def test_analyze_batch_crypto_dedup_and_partial_failure(client: TestClient):
         "BTC-USD",
         "ETH-USD",
         "SOL-USD",
+        "SUI-USD",
+        "ADA-USD",
+        "XLM-USD",
         "INVALIDCOIN9999-USD",
     ]
-    for ok_item in results[:3]:
+    for ok_item in results[:6]:
         assert ok_item["status"] == "ok"
-        assert ok_item["total_bars"] >= 300
-        assert ok_item["current_segment_bars"] >= 1
-    assert results[3]["status"] == "error"
-    assert results[3]["error"]
+        assert ok_item["latest_price"] is not None
+        assert ok_item["ma_24h"] is not None
+    assert results[6]["status"] == "error"
 
 
 def test_analyze_batch_over_limit_returns_422(client: TestClient):

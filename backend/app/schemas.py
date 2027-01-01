@@ -2,11 +2,11 @@ from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field, model_validator
 
 PeriodType = Literal["1mo", "3mo", "6mo", "1y", "3y", "5y", "10y"]
-IntervalType = Literal["1d", "1h"]
+IntervalType = Literal["1d", "4h", "1h"]
 FeatureSetType = Literal["standard", "trend"]
 TimeValue = Union[str, int]
 MAX_BATCH_TICKERS = 10
-HOURLY_ALLOWED_PERIODS = ("1mo", "3mo", "6mo", "1y")
+INTRADAY_ALLOWED_PERIODS = ("1mo", "3mo", "6mo", "1y")
 
 
 class AnalyzeRequest(BaseModel):
@@ -14,7 +14,7 @@ class AnalyzeRequest(BaseModel):
         ...,
         min_length=1,
         max_length=32,
-        description="仮想通貨シンボル (例: BTC, ETH, SOL, BTC-USD, BTC-JPY)",
+        description="仮想通貨シンボル (例: BTC, ETH, SOL, SUI, ADA, XLM, BTC-JPY)",
     )
     period: PeriodType = Field(default="3y", description="取得期間")
     interval: IntervalType = Field(default="1d", description="足種")
@@ -25,9 +25,9 @@ class AnalyzeRequest(BaseModel):
         self.ticker = self.ticker.strip()
         if not self.ticker:
             raise ValueError("仮想通貨シンボルを入力してください。")
-        if self.interval == "1h" and self.period not in HOURLY_ALLOWED_PERIODS:
+        if self.interval in ("1h", "4h") and self.period not in INTRADAY_ALLOWED_PERIODS:
             raise ValueError(
-                "1時間足（1h）の場合は期間を 1mo / 3mo / 6mo / 1y のいずれかに指定してください。"
+                f"{self.interval} 足の場合は期間を 1mo / 3mo / 6mo / 1y のいずれかに指定してください。"
             )
         return self
 
@@ -65,6 +65,9 @@ class AnalyzeResponse(BaseModel):
     interval: IntervalType
     feature_set: FeatureSetType
     warnings: List[str]
+    latest_price: Optional[float] = None
+    ma_24h: Optional[float] = None
+    deviation_24h_pct: Optional[float] = None
     candles: List[CandlePoint]
     segments: List[SegmentInfo]
     current_state: int
@@ -86,9 +89,9 @@ class BatchAnalyzeRequest(BaseModel):
             raise ValueError(
                 f"一度に解析できる銘柄は最大{MAX_BATCH_TICKERS}銘柄までです（現在 {len(cleaned)} 銘柄）。"
             )
-        if self.interval == "1h" and self.period not in HOURLY_ALLOWED_PERIODS:
+        if self.interval in ("1h", "4h") and self.period not in INTRADAY_ALLOWED_PERIODS:
             raise ValueError(
-                "1時間足（1h）の場合は期間を 1mo / 3mo / 6mo / 1y のいずれかに指定してください。"
+                f"{self.interval} 足の場合は期間を 1mo / 3mo / 6mo / 1y のいずれかに指定してください。"
             )
         self.tickers = cleaned
         return self
@@ -98,6 +101,9 @@ class BatchTickerResult(BaseModel):
     ticker: str
     status: Literal["ok", "error"]
     error: Optional[str] = None
+    latest_price: Optional[float] = None
+    ma_24h: Optional[float] = None
+    deviation_24h_pct: Optional[float] = None
     total_bars: Optional[int] = None
     total_states: Optional[int] = None
     current_state: Optional[int] = None
