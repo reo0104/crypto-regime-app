@@ -30,7 +30,7 @@ import type {
 } from "@/types/analysis";
 import {
   describeStateRegime,
-  formatCryptoPrice,
+  formatCurrencyPrice,
   formatTimeValue,
   getRegimeColor,
   getStateDisplayName,
@@ -154,20 +154,24 @@ class RegimeBackgroundPrimitive implements ISeriesPrimitive<Time> {
 
 interface RegimeChartProps {
   ticker: string;
+  quoteCurrency?: string;
   interval: IntervalType;
   candles: CandlePoint[];
   segments: SegmentInfo[];
   summaries: StateSummary[];
   labels: Record<number, string>;
+  latestBarUnconfirmed?: boolean;
 }
 
 export function RegimeChart({
   ticker,
+  quoteCurrency = "USD",
   interval,
   candles,
   segments,
   summaries,
   labels,
+  latestBarUnconfirmed = false,
 }: RegimeChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -367,6 +371,10 @@ export function RegimeChart({
   }, [segments, labels, showMarkers]);
 
   const activeCandle = hovered ?? candles[candles.length - 1] ?? null;
+  const isViewingLatestBar =
+    activeCandle !== null &&
+    candles.length > 0 &&
+    String(activeCandle.time) === String(candles[candles.length - 1].time);
   const activeColor = activeCandle
     ? getRegimeColor(activeCandle.state)
     : null;
@@ -428,17 +436,22 @@ export function RegimeChart({
               <span className="font-mono text-slate-400">
                 {formatTimeValue(activeCandle.time, interval)}
               </span>
+              {latestBarUnconfirmed && isViewingLatestBar && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  未確定
+                </span>
+              )}
               <span className="font-mono text-slate-300">
-                O:{formatCryptoPrice(activeCandle.open)}
+                O:{formatCurrencyPrice(activeCandle.open, quoteCurrency)}
               </span>
               <span className="font-mono text-slate-300">
-                H:{formatCryptoPrice(activeCandle.high)}
+                H:{formatCurrencyPrice(activeCandle.high, quoteCurrency)}
               </span>
               <span className="font-mono text-slate-300">
-                L:{formatCryptoPrice(activeCandle.low)}
+                L:{formatCurrencyPrice(activeCandle.low, quoteCurrency)}
               </span>
               <span className="font-mono font-semibold text-slate-100">
-                C:{formatCryptoPrice(activeCandle.close)}
+                C:{formatCurrencyPrice(activeCandle.close, quoteCurrency)}
               </span>
               <span className="font-mono text-slate-400">
                 Vol:{activeCandle.volume.toLocaleString()}

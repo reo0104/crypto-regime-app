@@ -160,6 +160,46 @@ export function formatCryptoPrice(val: number): string {
   });
 }
 
+export function getCurrencyPrefix(currency?: string | null): string {
+  const code = (currency ?? "USD").toUpperCase();
+  if (code === "USD") return "$";
+  if (code === "JPY") return "¥";
+  if (code === "EUR") return "€";
+  if (code === "GBP") return "£";
+  return "";
+}
+
+export function formatCurrencyPrice(
+  val: number,
+  currency?: string | null
+): string {
+  const code = (currency ?? "USD").toUpperCase();
+  if (code === "JPY") {
+    const formatted =
+      val < 100
+        ? val.toLocaleString(undefined, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })
+        : Math.round(val).toLocaleString();
+    return `¥${formatted}`;
+  }
+  const prefix = getCurrencyPrefix(code);
+  const body = formatCryptoPrice(val);
+  return prefix ? `${prefix}${body}` : `${body} ${code}`;
+}
+
+export function formatJpyApprox(val: number): string {
+  const formatted =
+    val < 100
+      ? val.toLocaleString(undefined, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : Math.round(val).toLocaleString();
+  return `約¥${formatted}`;
+}
+
 export function getRegimeColor(stateId: number): RegimeColor {
   const index =
     ((stateId % REGIME_PALETTE.length) + REGIME_PALETTE.length) %

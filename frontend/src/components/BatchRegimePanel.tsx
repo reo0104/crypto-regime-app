@@ -16,7 +16,8 @@ import {
 import { TIMEFRAME_PRESETS } from "@/components/ControlBar";
 import {
   describeBatchRegime,
-  formatCryptoPrice,
+  formatCurrencyPrice,
+  formatJpyApprox,
   formatTimeValue,
   getRegimeColor,
   parseCryptoList,
@@ -200,6 +201,18 @@ export function BatchRegimePanel({
                   type="button"
                   disabled={loading}
                   onClick={() => {
+                    const sample = "BTC, ETH, SOL, XRP, ADA, SUI, XLM, DOGE, BNB";
+                    onSymbolsInputChange(sample);
+                    onRunBatch({ symbolsInput: sample });
+                  }}
+                  className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-amber-500/50 hover:text-amber-200"
+                >
+                  主要9銘柄
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
                     const sample = "BTC, ETH, SOL, XRP, ADA, SUI, XLM";
                     onSymbolsInputChange(sample);
                     onRunBatch({ symbolsInput: sample });
@@ -219,18 +232,6 @@ export function BatchRegimePanel({
                   className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
                 >
                   主要3銘柄
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    const sample = "BTC, ETH, SOL, XRP, ADA, SUI, XLM, DOGE, BNB";
-                    onSymbolsInputChange(sample);
-                    onRunBatch({ symbolsInput: sample });
-                  }}
-                  className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
-                >
-                  主要9銘柄
                 </button>
               </div>
             </div>
@@ -391,6 +392,21 @@ export function BatchRegimePanel({
                 <h2 className="text-sm font-semibold text-slate-100">
                   一括レジーム確認結果（{data.results.length}銘柄）
                 </h2>
+                {data.results.some(
+                  (r) => r.status === "ok" && r.latest_bar_unconfirmed
+                ) && (
+                  <span
+                    title="24時間市場のため、最新の足は確定前（形成中）です"
+                    className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                  >
+                    最新バー未確定（形成中）
+                  </span>
+                )}
+                {data.usdjpy_rate != null && (
+                  <span className="font-mono text-[11px] text-slate-400">
+                    USD/JPY参考: ¥{data.usdjpy_rate.toFixed(2)}
+                  </span>
+                )}
                 <span className="text-xs text-slate-400">
                   行をクリックすると単銘柄チャートへ遷移します
                 </span>
@@ -475,6 +491,11 @@ export function BatchRegimePanel({
                       row.total_states ?? 1
                     );
                     const isLowBars = (row.total_bars ?? 0) < 300;
+                    const isDominantBias =
+                      (row.dominant_state_ratio_pct ?? 0) >= 75 ||
+                      (row.total_states ?? 2) <= 1;
+                    const quoteCurrency = row.quote_currency ?? "USD";
+                    const warningTooltip = row.warnings.join("\n");
 
                     return (
                       <tr
@@ -491,12 +512,22 @@ export function BatchRegimePanel({
                         <td className="px-3 py-3 text-right font-mono">
                           <div className="font-semibold text-slate-100">
                             {row.latest_price != null
-                              ? formatCryptoPrice(row.latest_price)
+                              ? formatCurrencyPrice(
+                                  row.latest_price,
+                                  quoteCurrency
+                                )
                               : "-"}
                           </div>
+                          {quoteCurrency === "USD" &&
+                            row.latest_price_jpy != null && (
+                              <div className="text-[10px] text-slate-300">
+                                {formatJpyApprox(row.latest_price_jpy)}
+                              </div>
+                            )}
                           {row.ma_24h != null && (
                             <div className="text-[10px] text-slate-400">
-                              24h: {formatCryptoPrice(row.ma_24h)}
+                              24h:{" "}
+                              {formatCurrencyPrice(row.ma_24h, quoteCurrency)}
                             </div>
                           )}
                         </td>
@@ -561,10 +592,26 @@ export function BatchRegimePanel({
                           {(row.win_rate_pct ?? 0).toFixed(1)}%
                         </td>
                         <td className="px-3 py-3 text-right font-mono text-slate-200">
-                          {(row.appearance_ratio_pct ?? 0).toFixed(1)}%
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <span>
+                              {(row.appearance_ratio_pct ?? 0).toFixed(1)}%
+                            </span>
+                            {isDominantBias && (
+                              <span
+                                title={
+                                  warningTooltip ||
+                                  "単一の状態に大きく偏っており、分割の信頼度が低い可能性があります"
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-amber-300"
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                偏り注意
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-3 text-right font-mono text-slate-200">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex flex-col items-end gap-1">
                             <span>
                               {(row.total_bars ?? 0).toLocaleString()}本
                             </span>
@@ -577,6 +624,17 @@ export function BatchRegimePanel({
                                 統計は参考程度
                               </span>
                             )}
+                            {!isLowBars &&
+                              !isDominantBias &&
+                              row.warnings.length > 0 && (
+                                <span
+                                  title={warningTooltip}
+                                  className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-amber-300"
+                                >
+                                  <AlertTriangle className="h-3 w-3" />
+                                  注意あり
+                                </span>
+                              )}
                           </div>
                         </td>
                       </tr>

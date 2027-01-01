@@ -17,6 +17,7 @@ import {
   LineChart,
   ListChecks,
   Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { BatchRegimePanel } from "@/components/BatchRegimePanel";
 import { ControlBar, TIMEFRAME_PRESETS } from "@/components/ControlBar";
@@ -38,6 +39,9 @@ import type {
 } from "@/types/analysis";
 
 type AppMode = "single" | "batch";
+
+const DEFAULT_BATCH_SYMBOLS =
+  "BTC, ETH, SOL, XRP, ADA, SUI, XLM, DOGE, BNB";
 
 function resolveTimeframeIdFromParams(
   periodParam: string | null,
@@ -70,14 +74,13 @@ function CryptoDashboardContent() {
   const [customLabels, setCustomLabels] = useState<Record<number, string>>({});
   const [mergeMap, setMergeMap] = useState<Record<number, number>>({});
 
-  const [batchInput, setBatchInput] = useState<string>(
-    "BTC, ETH, SOL, XRP, ADA, SUI, XLM"
-  );
+  const [batchInput, setBatchInput] = useState<string>(DEFAULT_BATCH_SYMBOLS);
   const [batchData, setBatchData] = useState<BatchAnalyzeResponse | null>(null);
   const [batchLoading, setBatchLoading] = useState<boolean>(false);
   const [batchError, setBatchError] = useState<string | null>(null);
 
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const [autoRefreshSec, setAutoRefreshSec] = useState<number>(0);
   const [helpOpen, setHelpOpen] = useState<boolean>(false);
   const initializedRef = useRef<boolean>(false);
 
@@ -227,8 +230,7 @@ function CryptoDashboardContent() {
     setFeatureSet(initFeature);
 
     if (modeParam === "batch" || Boolean(symbolsParam)) {
-      const initSymbols =
-        symbolsParam?.trim() || "BTC, ETH, SOL, XRP, ADA, SUI, XLM";
+      const initSymbols = symbolsParam?.trim() || DEFAULT_BATCH_SYMBOLS;
       setMode("batch");
       setBatchInput(initSymbols);
       void runBatchAnalysis({
@@ -286,6 +288,30 @@ function CryptoDashboardContent() {
     window.history.replaceState(null, "", nextUrl);
   }, [mode, ticker, batchInput, timeframeId, featureSet]);
 
+  // 自動更新タイマー（OFF / 1分 / 5分）
+  useEffect(() => {
+    if (autoRefreshSec <= 0) return;
+    const timer = window.setInterval(() => {
+      if (mode === "single") {
+        if (!loading) void runSingleAnalysis();
+      } else {
+        const parsed = parseCryptoList(batchInput);
+        if (!batchLoading && parsed.length > 0 && parsed.length <= 10) {
+          void runBatchAnalysis();
+        }
+      }
+    }, autoRefreshSec * 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    autoRefreshSec,
+    mode,
+    loading,
+    batchLoading,
+    batchInput,
+    runSingleAnalysis,
+    runBatchAnalysis,
+  ]);
+
   const displayData = useMemo(() => {
     if (!rawData) return null;
     return applyStateMergeMap(rawData, mergeMap);
@@ -338,7 +364,7 @@ function CryptoDashboardContent() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {mode === "single" && displayData && (
             <div className="text-xs font-mono text-slate-400">
               {displayData.ticker} / {displayData.interval} /{" "}
@@ -346,6 +372,58 @@ function CryptoDashboardContent() {
               bars)
             </div>
           )}
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-200">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                autoRefreshSec > 0
+                  ? "animate-pulse bg-emerald-400"
+                  : "bg-slate-600"
+              }`}
+            />
+            <label
+              htmlFor="auto-refresh-select"
+              className="text-[11px] text-slate-400"
+            >
+              自動更新:
+            </label>
+            <select
+              id="auto-refresh-select"
+              value={autoRefreshSec}
+              onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
+              className="bg-transparent text-xs font-medium text-slate-100 focus:outline-none"
+            >
+              <option value={0} className="bg-slate-900">
+                OFF
+              </option>
+              <option value={60} className="bg-slate-900">
+                1分
+              </option>
+              <option value={300} className="bg-slate-900">
+                5分
+              </option>
+            </select>
+            <button
+              type="button"
+              title="今すぐ最新データに更新"
+              disabled={mode === "single" ? loading : batchLoading}
+              onClick={() => {
+                if (mode === "single") {
+                  void runSingleAnalysis();
+                } else {
+                  void runBatchAnalysis();
+                }
+              }}
+              className="ml-0.5 rounded p-0.5 text-slate-400 transition hover:bg-slate-800 hover:text-amber-300 disabled:opacity-40"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  (mode === "single" ? loading : batchLoading)
+                    ? "animate-spin text-amber-400"
+                    : ""
+                }`}
+              />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
@@ -447,6 +525,7 @@ function CryptoDashboardContent() {
 
               <CurrentRegimeCard
                 ticker={displayData.ticker}
+                quoteCurrency={displayData.quote_currency}
                 interval={displayData.interval}
                 currentState={displayData.current_state}
                 currentSegment={currentSegment}
@@ -457,15 +536,21 @@ function CryptoDashboardContent() {
                 latestPrice={displayData.latest_price}
                 ma24h={displayData.ma_24h}
                 deviation24hPct={displayData.deviation_24h_pct}
+                usdjpyRate={displayData.usdjpy_rate}
+                latestPriceJpy={displayData.latest_price_jpy}
+                ma24hJpy={displayData.ma_24h_jpy}
+                latestBarUnconfirmed={displayData.latest_bar_unconfirmed}
               />
 
               <RegimeChart
                 ticker={displayData.ticker}
+                quoteCurrency={displayData.quote_currency}
                 interval={displayData.interval}
                 candles={displayData.candles}
                 segments={displayData.segments}
                 summaries={displayData.summaries}
                 labels={customLabels}
+                latestBarUnconfirmed={displayData.latest_bar_unconfirmed}
               />
 
               <RegimeSummaryTable

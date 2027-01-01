@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import threading
+import time
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -37,6 +39,82 @@ from app.schemas import (
 )
 
 JST = timezone(timedelta(hours=9))
+DOMINANT_STATE_WARN_RATIO_PCT = 75.0
+FX_CACHE_TTL_SECONDS = 300.0
+
+_fx_cache_lock = threading.Lock()
+_fx_cache: Dict[str, object] = {"rate": None, "fetched_at": 0.0}
+
+
+def _extract_quote_currency(display_ticker: str) -> str:
+    if "-" in display_ticker:
+        return display_ticker.rsplit("-", 1)[-1].upper()
+    return "USD"
+
+
+def _round_jpy(val: float) -> float:
+    if val < 100.0:
+        return round(val, 2)
+    return round(val, 0)
+
+
+def _get_usdjpy_rate() -> Optional[float]:
+    """USD/JPY 参考レートを取得する（5分キャッシュ付き）。"""
+    now = time.monotonic()
+    with _fx_cache_lock:
+        cached_rate = _fx_cache.get("rate")
+        fetched_at = float(_fx_cache.get("fetched_at", 0.0))
+        if cached_rate is not None and (now - fetched_at) < FX_CACHE_TTL_SECONDS:
+            return float(cached_rate)
+
+    rate: Optional[float] = None
+    try:
+        fx_raw = yf.download(
+            "USDJPY=X",
+            period="5d",
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
+            threads=False,
+        )
+        if fx_raw is not None and not fx_raw.empty:
+            fx_df = _flatten_ohlcv_columns(fx_raw)
+            if "Close" in fx_df.columns:
+                closes = pd.to_numeric(fx_df["Close"], errors="coerce").dropna()
+                if len(closes) > 0:
+                    val = float(closes.iloc[-1])
+                    if 50.0 < val < 500.0:
+                        rate = round(val, 2)
+    except Exception:
+        rate = None
+
+    if rate is not None:
+        with _fx_cache_lock:
+            _fx_cache["rate"] = rate
+            _fx_cache["fetched_at"] = now
+        return rate
+
+    with _fx_cache_lock:
+        cached_rate = _fx_cache.get("rate")
+        return float(cached_rate) if cached_rate is not None else None
+
+
+def _is_latest_bar_unconfirmed(
+    last_ts: pd.Timestamp, interval: IntervalType
+) -> bool:
+    """最新バーが未確定（形成中）かどうかを UTC 基準で判定する。"""
+    now_utc = datetime.now(timezone.utc)
+    ts_dt = last_ts.to_pydatetime()
+    if ts_dt.tzinfo is None:
+        ts_utc = ts_dt.replace(tzinfo=timezone.utc)
+    else:
+        ts_utc = ts_dt.astimezone(timezone.utc)
+
+    if interval == "1d":
+        return ts_utc.date() >= now_utc.date()
+    if interval == "4h":
+        return now_utc < (ts_utc + timedelta(hours=4))
+    return now_utc < (ts_utc + timedelta(hours=1))
 
 # Yahoo Finance 側で数値ID付きになっている主要仮想通貨のマッピング（表示名 -> Yahoo取得シンボル）
 YAHOO_CRYPTO_ALIASES: Dict[str, str] = {
@@ -386,14 +464,29 @@ def analyze_ticker(
     feature_set: FeatureSetType,
 ) -> AnalyzeResponse:
     normalized_ticker = normalize_crypto_symbol(ticker)
+    quote_currency = _extract_quote_currency(normalized_ticker)
     df, fetch_warnings = _fetch_ohlcv(normalized_ticker, period, interval)
     warnings: List[str] = list(fetch_warnings)
 
     latest_price, ma_24h, deviation_24h_pct = _compute_24h_stats(
         normalized_ticker, df, interval
     )
+    usdjpy_rate = _get_usdjpy_rate() if quote_currency == "USD" else None
+    latest_price_jpy = (
+        _round_jpy(latest_price * usdjpy_rate)
+        if quote_currency == "USD" and latest_price is not None and usdjpy_rate is not None
+        else None
+    )
+    ma_24h_jpy = (
+        _round_jpy(ma_24h * usdjpy_rate)
+        if quote_currency == "USD" and ma_24h is not None and usdjpy_rate is not None
+        else None
+    )
 
     aligned_df, X, aligned_ret = _build_features(df, feature_set)
+    latest_bar_unconfirmed = _is_latest_bar_unconfirmed(
+        aligned_df.index[-1], interval
+    )
 
     if len(aligned_df) < WARN_THRESHOLD_BARS:
         warnings.append(
@@ -471,8 +564,25 @@ def analyze_ticker(
             )
         )
 
+    total_bars_all = len(candles)
+    dominant_state_ratio_pct: Optional[float] = None
+    if summaries and total_bars_all > 0:
+        dom_summary = max(summaries, key=lambda s: s.total_bars)
+        dominant_state_ratio_pct = round(
+            (dom_summary.total_bars / total_bars_all) * 100.0, 1
+        )
+        if len(summaries) <= 1:
+            warnings.append(
+                "単一の状態（100%）に収束しておりレジーム分割できていません。期間や特徴量セットの変更をお試しください。"
+            )
+        elif dominant_state_ratio_pct >= DOMINANT_STATE_WARN_RATIO_PCT:
+            warnings.append(
+                f"単一の状態（State {dom_summary.state}）が全体の {dominant_state_ratio_pct:.1f}% を占めており分割の信頼度が低い可能性があります。特徴量セット（トレンド重視）や期間の変更も検討してください。"
+            )
+
     return AnalyzeResponse(
         ticker=normalized_ticker,
+        quote_currency=quote_currency,
         period=period,
         interval=interval,
         feature_set=feature_set,
@@ -480,6 +590,11 @@ def analyze_ticker(
         latest_price=latest_price,
         ma_24h=ma_24h,
         deviation_24h_pct=deviation_24h_pct,
+        usdjpy_rate=usdjpy_rate,
+        latest_price_jpy=latest_price_jpy,
+        ma_24h_jpy=ma_24h_jpy,
+        latest_bar_unconfirmed=latest_bar_unconfirmed,
+        dominant_state_ratio_pct=dominant_state_ratio_pct,
         candles=candles,
         segments=segments,
         current_state=candles[-1].state,
@@ -521,10 +636,15 @@ def _analyze_single_for_batch(
         )
         return BatchTickerResult(
             ticker=res.ticker,
+            quote_currency=res.quote_currency,
             status="ok",
             latest_price=res.latest_price,
             ma_24h=res.ma_24h,
             deviation_24h_pct=res.deviation_24h_pct,
+            latest_price_jpy=res.latest_price_jpy,
+            ma_24h_jpy=res.ma_24h_jpy,
+            latest_bar_unconfirmed=res.latest_bar_unconfirmed,
+            dominant_state_ratio_pct=res.dominant_state_ratio_pct,
             total_bars=total_bars,
             total_states=len(res.summaries),
             current_state=res.current_state,
@@ -562,6 +682,9 @@ def analyze_tickers_batch(
         dict.fromkeys(normalize_crypto_symbol(t) for t in tickers if t.strip())
     )
 
+    has_usd = any(_extract_quote_currency(t) == "USD" for t in normalized_unique)
+    usdjpy_rate = _get_usdjpy_rate() if has_usd else None
+
     if len(normalized_unique) <= 1:
         results = [
             _analyze_single_for_batch(t, period, interval, feature_set)
@@ -583,5 +706,6 @@ def analyze_tickers_batch(
         period=period,
         interval=interval,
         feature_set=feature_set,
+        usdjpy_rate=usdjpy_rate,
         results=results,
     )
