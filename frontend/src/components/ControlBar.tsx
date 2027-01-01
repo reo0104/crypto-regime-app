@@ -17,10 +17,13 @@ export interface TimeframePreset {
 }
 
 export const CRYPTO_PRESETS = [
-  { code: "BTC-USD", label: "BTC (Bitcoin)" },
-  { code: "ETH-USD", label: "ETH (Ethereum)" },
-  { code: "SOL-USD", label: "SOL (Solana)" },
-  { code: "XRP-USD", label: "XRP (Ripple)" },
+  { code: "BTC-USD", label: "BTC" },
+  { code: "ETH-USD", label: "ETH" },
+  { code: "SOL-USD", label: "SOL" },
+  { code: "XRP-USD", label: "XRP" },
+  { code: "ADA-USD", label: "ADA" },
+  { code: "SUI-USD", label: "SUI" },
+  { code: "XLM-USD", label: "XLM" },
   { code: "DOGE-USD", label: "DOGE" },
   { code: "BNB-USD", label: "BNB" },
 ] as const;
@@ -29,6 +32,8 @@ export const TIMEFRAME_PRESETS: TimeframePreset[] = [
   { id: "1d-3y", label: "日足 3年 [推奨]", period: "3y", interval: "1d" },
   { id: "1d-5y", label: "日足 5年", period: "5y", interval: "1d" },
   { id: "1d-1y", label: "日足 1年", period: "1y", interval: "1d" },
+  { id: "4h-6mo", label: "4時間足 半年 (JST)", period: "6mo", interval: "4h" },
+  { id: "4h-1y", label: "4時間足 1年 (JST)", period: "1y", interval: "4h" },
   { id: "1h-6mo", label: "1時間足 半年 (JST)", period: "6mo", interval: "1h" },
   { id: "1h-1mo", label: "1時間足 1ヶ月 (JST)", period: "1mo", interval: "1h" },
 ];

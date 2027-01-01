@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -38,28 +38,40 @@ from app.schemas import (
 
 JST = timezone(timedelta(hours=9))
 
+# Yahoo Finance 側で数値ID付きになっている主要仮想通貨のマッピング（表示名 -> Yahoo取得シンボル）
+YAHOO_CRYPTO_ALIASES: Dict[str, str] = {
+    "SUI-USD": "SUI20947-USD",
+    "SUI-JPY": "SUI20947-JPY",
+    "APT-USD": "APT21794-USD",
+    "ARB-USD": "ARB11841-USD",
+    "PEPE-USD": "PEPE24478-USD",
+}
+
 
 def normalize_crypto_symbol(raw_ticker: str) -> str:
     """
-    仮想通貨シンボルを Yahoo Finance 形式へ正規化する。
+    表示用の標準仮想通貨シンボルへ正規化する。
     例:
       BTC -> BTC-USD
+      SUI, SUI20947-USD -> SUI-USD
       ETH/USDT, ETHUSDT -> ETH-USD
       BTC/JPY, BTCJPY -> BTC-JPY
-      SOL-USD -> SOL-USD
     """
     cleaned = raw_ticker.strip().upper().replace("/", "-")
     if not cleaned:
         return cleaned
 
-    # すでにクオート通貨付き（例: BTC-USD, ETH-USDT, BTC-JPY）
+    # 逆引き（ユーザーが SUI20947-USD を直接入れた場合も表示名は SUI-USD に統一）
+    for display_sym, yahoo_sym in YAHOO_CRYPTO_ALIASES.items():
+        if cleaned == yahoo_sym:
+            return display_sym
+
     if "-" in cleaned:
         base, quote = cleaned.split("-", 1)
         if quote in ("USDT", "USDC", "BUSD"):
             return f"{base}-USD"
         return f"{base}-{quote}"
 
-    # 連結ペア（例: BTCUSDT, ETHUSDC, BTCJPY）
     for suffix, mapped in (
         ("USDT", "USD"),
         ("USDC", "USD"),
@@ -71,8 +83,12 @@ def normalize_crypto_symbol(raw_ticker: str) -> str:
             base = cleaned[: -len(suffix)]
             return f"{base}-{mapped}"
 
-    # 素入力（BTC, ETH, SOL, XRP, DOGE 等）はデフォルトで -USD 補完
     return f"{cleaned}-USD"
+
+
+def resolve_yahoo_symbol(display_symbol: str) -> str:
+    """表示用シンボルから Yahoo Finance 取得用シンボルを解決する。"""
+    return YAHOO_CRYPTO_ALIASES.get(display_symbol, display_symbol)
 
 
 class AnalysisError(Exception):
@@ -103,53 +119,129 @@ def _flatten_ohlcv_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _fetch_ohlcv(ticker: str, period: PeriodType, interval: IntervalType) -> pd.DataFrame:
-    """yfinance から仮想通貨の OHLCV を取得し、異常行をクリーニングして返す。"""
-    try:
-        raw = yf.download(
-            ticker,
-            period=period,
-            interval=interval,
-            auto_adjust=True,
-            progress=False,
-            threads=False,
-        )
-    except Exception as exc:
-        raise AnalysisError(f"銘柄 '{ticker}' のデータ取得に失敗しました: {exc}") from exc
-
-    if raw is None or raw.empty:
-        raise AnalysisError(
-            f"仮想通貨 '{ticker}' の価格データを取得できませんでした。シンボルが正しいか確認してください（例: BTC, ETH, SOL, XRP, BTC-JPY）。"
-        )
-
+def _clean_ohlcv_frame(raw: pd.DataFrame, display_ticker: str) -> pd.DataFrame:
+    """OHLCV を数値化・クリーニングする（仮想通貨1h足は Volume==0 の有効バーが多いため除外しない）。"""
     df = _flatten_ohlcv_columns(raw)
     required_cols = ["Open", "High", "Low", "Close", "Volume"]
     missing_cols = [c for c in required_cols if c not in df.columns]
     if missing_cols:
         raise AnalysisError(
-            f"銘柄 '{ticker}' のデータに必要な列 ({', '.join(missing_cols)}) が含まれていません。"
+            f"銘柄 '{display_ticker}' のデータに必要な列 ({', '.join(missing_cols)}) が含まれていません。"
         )
 
     df = df[required_cols].copy()
     for col in required_cols:
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    df = df.dropna(subset=required_cols)
+    # Volume の欠損は 0 埋めし、OHLC のみ厳格に有効値チェック（仮想通貨1時間足でバー半減を防ぐ）
+    df["Volume"] = df["Volume"].fillna(0.0).clip(lower=0.0)
+    df = df.dropna(subset=["Open", "High", "Low", "Close"])
     df = df[(df["Open"] > 0) & (df["High"] > 0) & (df["Low"] > 0) & (df["Close"] > 0)]
-
-    nonzero_vol_df = df[df["Volume"] > 0]
-    if len(nonzero_vol_df) >= MIN_REQUIRED_BARS:
-        df = nonzero_vol_df
 
     df = df.sort_index()
     df = df[~df.index.duplicated(keep="last")]
+    return df
+
+
+def _fetch_ohlcv(
+    display_ticker: str, period: PeriodType, interval: IntervalType
+) -> Tuple[pd.DataFrame, List[str]]:
+    """yfinance から仮想通貨の OHLCV を取得する（4h は 1h からリサンプリング）。"""
+    yahoo_symbol = resolve_yahoo_symbol(display_ticker)
+    yf_interval = "1h" if interval == "4h" else interval
+
+    try:
+        raw = yf.download(
+            yahoo_symbol,
+            period=period,
+            interval=yf_interval,
+            auto_adjust=True,
+            progress=False,
+            threads=False,
+        )
+    except Exception as exc:
+        raise AnalysisError(f"銘柄 '{display_ticker}' のデータ取得に失敗しました: {exc}") from exc
+
+    if raw is None or raw.empty:
+        raise AnalysisError(
+            f"仮想通貨 '{display_ticker}' の価格データを取得できませんでした。シンボルが正しいか確認してください（例: BTC, ETH, SOL, SUI, ADA, XLM, BTC-JPY）。"
+        )
+
+    df = _clean_ohlcv_frame(raw, display_ticker)
+    warnings: List[str] = []
+
+    if interval == "4h":
+        df = (
+            df.resample("4h")
+            .agg(
+                {
+                    "Open": "first",
+                    "High": "max",
+                    "Low": "min",
+                    "Close": "last",
+                    "Volume": "sum",
+                }
+            )
+            .dropna(subset=["Open", "High", "Low", "Close"])
+        )
 
     if len(df) < MIN_REQUIRED_BARS:
         raise AnalysisError(
-            f"仮想通貨 '{ticker}' の有効なデータ件数が不足しています（取得件数: {len(df)}件、最低{MIN_REQUIRED_BARS}件必要）。期間やシンボルを変更してください。"
+            f"仮想通貨 '{display_ticker}' の有効なデータ件数が不足しています（取得件数: {len(df)}件、最低{MIN_REQUIRED_BARS}件必要）。期間やシンボルを変更してください。"
         )
 
-    return df
+    # 足間隔の欠損チェック（例: 1h なのに中央値が 90分超など）
+    if interval in ("1h", "4h") and len(df) >= 10:
+        expected_sec = 3600 if interval == "1h" else 14400
+        diffs = df.index.to_series().diff().dropna().dt.total_seconds()
+        median_sec = float(diffs.median()) if len(diffs) > 0 else expected_sec
+        if median_sec > expected_sec * 1.5:
+            warnings.append(
+                f"データ取得元の欠損によりバー間隔が想定({interval})より広くなっています（中央値: 約{round(median_sec / 3600, 1)}時間）"
+            )
+
+    return df, warnings
+
+
+def _compute_24h_stats(
+    display_ticker: str, df: pd.DataFrame, interval: IntervalType
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """現在価格・直近24時間平均・24h乖離率(%)を算出する。"""
+    if df.empty:
+        return None, None, None
+
+    latest_price = float(df["Close"].iloc[-1])
+    ma_24h: Optional[float] = None
+
+    if interval == "1h" and len(df) >= 2:
+        ma_24h = float(df["Close"].tail(24).mean())
+    elif interval == "4h" and len(df) >= 2:
+        ma_24h = float(df["Close"].tail(6).mean())
+    else:
+        # 日足表示時は直近5日分の1時間足から正確な24h平均を取得
+        yahoo_symbol = resolve_yahoo_symbol(display_ticker)
+        try:
+            h_raw = yf.download(
+                yahoo_symbol,
+                period="5d",
+                interval="1h",
+                auto_adjust=True,
+                progress=False,
+                threads=False,
+            )
+            if h_raw is not None and not h_raw.empty:
+                h_df = _clean_ohlcv_frame(h_raw, display_ticker)
+                if len(h_df) >= 2:
+                    latest_price = float(h_df["Close"].iloc[-1])
+                    ma_24h = float(h_df["Close"].tail(24).mean())
+        except Exception:
+            ma_24h = None
+
+    if ma_24h is None or ma_24h <= 0:
+        return _round_price(latest_price), None, None
+
+    dev_pct = round(((latest_price - ma_24h) / ma_24h) * 100.0, 2)
+    return _round_price(latest_price), _round_price(ma_24h), dev_pct
 
 
 def _build_features(
@@ -221,22 +313,33 @@ def _format_period_label(
     return f"{s_dt} ~ {e_dt} JST"
 
 
+def _is_balanced_split(labels: List[int]) -> bool:
+    """2状態以上に分かれ、かつ最大状態の占有率が 92% 未満かを判定する。"""
+    if len(labels) == 0:
+        return False
+    _, counts = np.unique(labels, return_counts=True)
+    if len(counts) < 2:
+        return False
+    return float(counts.max()) / float(len(labels)) < 0.92
+
+
 def _segment_with_hue(X: np.ndarray) -> List[int]:
     """
     HUE (tshue.segment) で時系列を自動セグメンテーションする。
-    1状態へ収束した場合のみ tshue 内部のフレーム統計＋MDLソルバを金融時系列向け感度で適用する。
+    1状態へ収束した場合、または単一状態に92%以上偏った場合のみ
+    tshue 内部のフレーム統計＋MDLソルバを段階的感度で適用する。
     """
     seg_result = tshue.segment(X)
-    labels = [int(v) for v in seg_result.labels]
-    if len(set(labels)) >= 2:
-        return labels
+    best_labels = [int(v) for v in seg_result.labels]
+    if _is_balanced_split(best_labels):
+        return best_labels
 
     Xs = tshue_features.standardise(X)
     n = len(Xs)
     hop = max(4, -(-n // 1000))
     m = n // hop
     if Xs.shape[1] == 0 or m < 12:
-        return labels
+        return best_labels
 
     level = Xs[: m * hop].reshape(m, hop, -1)
     F = np.hstack([level.mean(1), np.log(level.std(1) + 1e-2)])
@@ -258,10 +361,13 @@ def _segment_with_hue(X: np.ndarray) -> List[int]:
         cuts = np.flatnonzero(np.diff(frames)) + 1
         states = tshue_in_order(frames[np.r_[0, cuts]])
         if len(set(int(s) for s in states)) >= 2:
-            expanded = np.repeat(states, np.diff(np.r_[0, cuts * hop, n]))
-            return [int(v) for v in expanded]
+            expanded = [int(v) for v in np.repeat(states, np.diff(np.r_[0, cuts * hop, n]))]
+            if _is_balanced_split(expanded):
+                return expanded
+            if len(set(best_labels)) < 2:
+                best_labels = expanded
 
-    return labels
+    return best_labels
 
 
 def _round_price(val: float) -> float:
@@ -280,8 +386,12 @@ def analyze_ticker(
     feature_set: FeatureSetType,
 ) -> AnalyzeResponse:
     normalized_ticker = normalize_crypto_symbol(ticker)
-    df = _fetch_ohlcv(normalized_ticker, period, interval)
-    warnings: List[str] = []
+    df, fetch_warnings = _fetch_ohlcv(normalized_ticker, period, interval)
+    warnings: List[str] = list(fetch_warnings)
+
+    latest_price, ma_24h, deviation_24h_pct = _compute_24h_stats(
+        normalized_ticker, df, interval
+    )
 
     aligned_df, X, aligned_ret = _build_features(df, feature_set)
 
@@ -367,6 +477,9 @@ def analyze_ticker(
         interval=interval,
         feature_set=feature_set,
         warnings=warnings,
+        latest_price=latest_price,
+        ma_24h=ma_24h,
+        deviation_24h_pct=deviation_24h_pct,
         candles=candles,
         segments=segments,
         current_state=candles[-1].state,
@@ -409,6 +522,9 @@ def _analyze_single_for_batch(
         return BatchTickerResult(
             ticker=res.ticker,
             status="ok",
+            latest_price=res.latest_price,
+            ma_24h=res.ma_24h,
+            deviation_24h_pct=res.deviation_24h_pct,
             total_bars=total_bars,
             total_states=len(res.summaries),
             current_state=res.current_state,

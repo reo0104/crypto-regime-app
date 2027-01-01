@@ -1,5 +1,5 @@
 export type PeriodType = "1mo" | "3mo" | "6mo" | "1y" | "3y" | "5y" | "10y";
-export type IntervalType = "1d" | "1h";
+export type IntervalType = "1d" | "4h" | "1h";
 export type FeatureSetType = "standard" | "trend";
 export type TimeValue = string | number;
 
@@ -43,6 +43,9 @@ export interface AnalyzeResponse {
   interval: IntervalType;
   feature_set: FeatureSetType;
   warnings: string[];
+  latest_price?: number | null;
+  ma_24h?: number | null;
+  deviation_24h_pct?: number | null;
   candles: CandlePoint[];
   segments: SegmentInfo[];
   current_state: number;
@@ -60,6 +63,9 @@ export interface BatchTickerResult {
   ticker: string;
   status: "ok" | "error";
   error?: string | null;
+  latest_price?: number | null;
+  ma_24h?: number | null;
+  deviation_24h_pct?: number | null;
   total_bars?: number | null;
   total_states?: number | null;
   current_state?: number | null;

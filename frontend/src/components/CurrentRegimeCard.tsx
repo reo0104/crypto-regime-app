@@ -9,6 +9,7 @@ import type {
 } from "@/types/analysis";
 import {
   describeStateRegime,
+  formatCryptoPrice,
   formatTimeValue,
   getRegimeColor,
   getStateDisplayName,
@@ -23,6 +24,9 @@ interface CurrentRegimeCardProps {
   allSummaries: StateSummary[];
   labels: Record<number, string>;
   totalStates: number;
+  latestPrice?: number | null;
+  ma24h?: number | null;
+  deviation24hPct?: number | null;
 }
 
 export function CurrentRegimeCard({
@@ -34,6 +38,9 @@ export function CurrentRegimeCard({
   allSummaries,
   labels,
   totalStates,
+  latestPrice,
+  ma24h,
+  deviation24hPct,
 }: CurrentRegimeCardProps) {
   const color = getRegimeColor(currentState);
   const displayName = getStateDisplayName(currentState, labels);
@@ -89,6 +96,41 @@ export function CurrentRegimeCard({
               </span>
             )}
           </div>
+
+          {/* 現在価格・24h平均・24h乖離率フィルターバー */}
+          {latestPrice != null && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs">
+              <span className="text-slate-400">
+                現在価格:{" "}
+                <strong className="font-mono text-slate-100">
+                  {formatCryptoPrice(latestPrice)}
+                </strong>
+              </span>
+              {ma24h != null && (
+                <span className="text-slate-400">
+                  24h平均:{" "}
+                  <strong className="font-mono text-slate-200">
+                    {formatCryptoPrice(ma24h)}
+                  </strong>
+                </span>
+              )}
+              {deviation24hPct != null && (
+                <span className="text-slate-400">
+                  24h乖離:{" "}
+                  <strong
+                    className={`font-mono ${
+                      deviation24hPct >= 0
+                        ? "text-emerald-400"
+                        : "text-rose-400"
+                    }`}
+                  >
+                    {deviation24hPct >= 0 ? "+" : ""}
+                    {deviation24hPct.toFixed(2)}%
+                  </strong>
+                </span>
+              )}
+            </div>
+          )}
 
           {summary && (
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">

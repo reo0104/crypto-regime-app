@@ -16,6 +16,7 @@ import {
 import { TIMEFRAME_PRESETS } from "@/components/ControlBar";
 import {
   describeBatchRegime,
+  formatCryptoPrice,
   formatTimeValue,
   getRegimeColor,
   parseCryptoList,
@@ -33,7 +34,13 @@ const FEATURE_DESCRIPTIONS: Record<FeatureSetType, string> = {
   trend: "標準3指標 ＋ 25期間移動平均乖離率（トレンド重視）",
 };
 
-type SortKey = "input" | "trend" | "return_desc" | "win_rate_desc" | "bars_desc";
+type SortKey =
+  | "input"
+  | "trend"
+  | "dev24h_desc"
+  | "return_desc"
+  | "win_rate_desc"
+  | "bars_desc";
 
 interface BatchRegimePanelProps {
   symbolsInput: string;
@@ -105,6 +112,12 @@ export function BatchRegimePanel({
           if (rankA !== rankB) return rankA - rankB;
           return (b.item.avg_return_pct ?? 0) - (a.item.avg_return_pct ?? 0);
         }
+        if (sortKey === "dev24h_desc") {
+          return (
+            (b.item.deviation_24h_pct ?? -999) -
+            (a.item.deviation_24h_pct ?? -999)
+          );
+        }
         if (sortKey === "return_desc") {
           return (b.item.avg_return_pct ?? 0) - (a.item.avg_return_pct ?? 0);
         }
@@ -134,6 +147,7 @@ export function BatchRegimePanel({
       mode: "batch",
       symbols: parsedTickers.map((t) => t.replace(/-USD$/i, "")).join(","),
       period: tf.period,
+      interval: tf.interval,
       features: featureSet,
     });
     const url = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
@@ -186,25 +200,37 @@ export function BatchRegimePanel({
                   type="button"
                   disabled={loading}
                   onClick={() => {
+                    const sample = "BTC, ETH, SOL, XRP, ADA, SUI, XLM";
+                    onSymbolsInputChange(sample);
+                    onRunBatch({ symbolsInput: sample });
+                  }}
+                  className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                >
+                  ブリーフィング7銘柄
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
                     const sample = "BTC, ETH, SOL";
                     onSymbolsInputChange(sample);
                     onRunBatch({ symbolsInput: sample });
                   }}
                   className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
                 >
-                  主要3銘柄 (BTC, ETH, SOL)
+                  主要3銘柄
                 </button>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={() => {
-                    const sample = "BTC, ETH, SOL, XRP, DOGE, BNB";
+                    const sample = "BTC, ETH, SOL, XRP, ADA, SUI, XLM, DOGE, BNB";
                     onSymbolsInputChange(sample);
                     onRunBatch({ symbolsInput: sample });
                   }}
                   className="rounded-md border border-slate-800 bg-slate-950/70 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
                 >
-                  主要6銘柄
+                  主要9銘柄
                 </button>
               </div>
             </div>
@@ -389,6 +415,7 @@ export function BatchRegimePanel({
               >
                 <option value="input">入力順</option>
                 <option value="trend">傾向順（上昇→下落）</option>
+                <option value="dev24h_desc">24h乖離率降順</option>
                 <option value="return_desc">平均リターン降順</option>
                 <option value="win_rate_desc">勝率降順</option>
                 <option value="bars_desc">継続本数降順</option>
@@ -402,12 +429,14 @@ export function BatchRegimePanel({
 
           <div className="relative">
             <div className="overflow-x-auto rounded-lg border border-slate-800/70">
-              <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[920px] border-collapse text-left text-xs">
                 <thead className="bg-slate-950/70">
                   <tr className="border-b border-slate-800 text-slate-400">
                     <th className="sticky left-0 z-10 bg-slate-950/95 px-3 py-2.5">
                       シンボル
                     </th>
+                    <th className="px-3 py-2.5 text-right">現在価格 / 24h平均</th>
+                    <th className="px-3 py-2.5 text-right">24h乖離</th>
                     <th className="px-3 py-2.5">現在State・性質</th>
                     <th className="px-3 py-2.5">継続本数 / 開始日</th>
                     <th className="px-3 py-2.5 text-right">平均リターン</th>
@@ -425,7 +454,7 @@ export function BatchRegimePanel({
                             {row.ticker}
                           </td>
                           <td
-                            colSpan={6}
+                            colSpan={8}
                             className="px-3 py-3 text-xs text-rose-200"
                           >
                             <div className="flex items-center gap-2">
@@ -458,6 +487,29 @@ export function BatchRegimePanel({
                             {row.ticker}
                             <ArrowUpRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:text-amber-400" />
                           </span>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono">
+                          <div className="font-semibold text-slate-100">
+                            {row.latest_price != null
+                              ? formatCryptoPrice(row.latest_price)
+                              : "-"}
+                          </div>
+                          {row.ma_24h != null && (
+                            <div className="text-[10px] text-slate-400">
+                              24h: {formatCryptoPrice(row.ma_24h)}
+                            </div>
+                          )}
+                        </td>
+                        <td
+                          className={`px-3 py-3 text-right font-mono font-semibold ${
+                            (row.deviation_24h_pct ?? 0) >= 0
+                              ? "text-emerald-400"
+                              : "text-rose-400"
+                          }`}
+                        >
+                          {row.deviation_24h_pct != null
+                            ? `${row.deviation_24h_pct >= 0 ? "+" : ""}${row.deviation_24h_pct.toFixed(2)}%`
+                            : "-"}
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex flex-wrap items-center gap-2">
