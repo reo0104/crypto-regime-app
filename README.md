@@ -2,6 +2,10 @@
 
 時系列セグメンテーションライブラリ **HUE (`tshue`)** を用い、暗号資産（仮想通貨）の24時間365日時系列データから相場環境（レジーム：静かなレンジ、上昇トレンド、高ボラティリティ局面など）を**事前設定なしで自動分割**し、ローソク足チャートの背景を状態ごとに色分け表示する Web アプリケーションです。
 
+- **本番アプリ (Vercel)**: https://crypto-regime-app.vercel.app
+- **一括確認デモ (URLパラメータ)**: https://crypto-regime-app.vercel.app/?mode=batch&symbols=BTC,ETH,SOL&period=3y&features=standard
+- **バックエンド API (Google Cloud Run / `asia-northeast1`)**: https://crypto-regime-api-384471056146.asia-northeast1.run.app
+
 ## 主な機能
 - **仮想通貨ティッカー自動補完**: `BTC`・`ETH`・`SOL`・`XRP`・`DOGE` 等の素入力や `BTC/USDT`・`BTCUSDT` を自動で Yahoo Finance 形式（`BTC-USD`）へ変換（`BTC-JPY` 等の円建て指定にも対応）
 - **単銘柄チャートモード**: TradingView Lightweight Charts v5 によるローソク足・出来高・半透明レジーム背景帯・転換点マーカー（ON/OFF）・直近レジーム継続本数・状態別統計表（インラインラベル編集・2状態マージ＆再集計）
